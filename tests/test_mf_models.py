@@ -65,7 +65,9 @@ def test_mf_models_fit_non_negativity_and_artifacts(tmp_path: Path):
         BPRMF(n_factors=4, epochs=3, batch_size=64, device="cpu"),
         WeightedMF(n_factors=4, epochs=3, batch_size=64, device="cpu"),
     ):
-        model.fit(ds, verbose=False)
+        hist = model.fit(ds, verbose=False)
+        if isinstance(model, (BPRMF, WeightedMF)):
+            assert len(hist["val_ndcg10"]) >= 1
         preds = model.predict_ratings(ds.validation.rating_user, ds.validation.rating_item)
         assert preds.shape == (len(ds.validation.rating_value),)
         scores = model.score_user_batch(ds.validation.eval_users)

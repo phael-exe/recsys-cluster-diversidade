@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import copy
 import time
 from typing import Literal
 
@@ -31,9 +30,9 @@ class _BasePyTorchMF(RecommenderModel):
         lr: float = 3e-3,
         reg_factors: float = 0.02,
         reg_bias: float = 0.01,
-        epochs: int = 15,
+        epochs: int = 30,
         batch_size: int = 65536,
-        patience: int = 3,
+        patience: int = 4,
         seed: int = 42,
         device: str = "auto",
         use_bias: bool = False,
@@ -87,6 +86,25 @@ class _BasePyTorchMF(RecommenderModel):
             params.extend([self.b_u, self.b_i])
         return [p for p in params if p is not None]
 
+    def _snapshot_state(self) -> dict[str, torch.Tensor]:
+        return {
+            k: v.detach().clone()
+            for k, v in {"P": self.P, "Q": self.Q, "b_u": self.b_u, "b_i": self.b_i}.items()
+            if v is not None
+        }
+
+    def _restore_state(self, state: dict[str, torch.Tensor] | None) -> None:
+        if state is None:
+            return
+        with torch.no_grad():
+            assert self.P is not None and self.Q is not None
+            self.P.copy_(state["P"])
+            self.Q.copy_(state["Q"])
+            if self.b_u is not None and "b_u" in state:
+                self.b_u.copy_(state["b_u"])
+            if self.b_i is not None and "b_i" in state:
+                self.b_i.copy_(state["b_i"])
+
     def _forward_pairs(self, u: torch.Tensor, i: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         assert self.P is not None and self.Q is not None
         pu = self.P[u]
@@ -111,9 +129,44 @@ class _BasePyTorchMF(RecommenderModel):
             return float("nan"), float("nan")
         preds = self.predict_ratings(val.rating_user, val.rating_item)
         err = val.rating_value - preds
-        mae = float(np.mean(np.abs(err)))
-        rmse = float(np.sqrt(np.mean(err ** 2)))
-        return mae, rmse
+        return float(np.mean(np.abs(err))), float(np.sqrt(np.mean(err ** 2)))
+
+    @torch.no_grad()
+    def _eval_validation_ndcg10(self, dataset: PreparedDataset, max_users: int = 1000) -> float:
+        """Avalia NDCG@10 rápido em amostra fixa da validação para early stopping."""
+        val = dataset.validation
+        n_total = len(val.eval_users)
+        if n_total == 0:
+            return float("nan")
+
+        n_eval = min(n_total, max_users)
+        k = min(10, dataset.n_items)
+        discounts = 1.0 / np.log2(np.arange(1, k + 1) + 1.0)
+        cum_idcg = np.cumsum(discounts)
+        ndcg_sum = 0.0
+
+        for start in range(0, n_eval, 256):
+            end = min(start + 256, n_eval)
+            batch_u = val.eval_users[start:end]
+            scores_t = self.score_user_batch_torch(batch_u).clone()
+            seen_r, seen_c = val.seen_by_user[start:end].nonzero()
+            if len(seen_r) > 0:
+                scores_t[
+                    torch.as_tensor(seen_r, dtype=torch.long, device=self.device),
+                    torch.as_tensor(seen_c, dtype=torch.long, device=self.device),
+                ] = float("-inf")
+            _, topk_t = torch.topk(scores_t, k=k, dim=1, largest=True, sorted=True)
+            topk = topk_t.cpu().numpy()
+
+            pos_dense = val.positives_by_user[start:end].toarray().astype(bool)
+            n_pos = pos_dense.sum(axis=1)
+            hits = pos_dense[np.arange(end - start)[:, None], topk].astype(np.float64)
+            dcg = np.sum(hits * discounts[None, :], axis=1)
+            ideal_len = np.minimum(n_pos, k)
+            idcg = np.where(ideal_len > 0, cum_idcg[np.maximum(ideal_len - 1, 0)], 1.0)
+            ndcg_sum += float(np.sum(dcg / idcg))
+
+        return ndcg_sum / n_eval
 
     def fit(self, dataset: PreparedDataset, verbose: bool = True, **kwargs) -> dict[str, list[float]]:
         self._init_parameters(dataset.n_users, dataset.n_items, dataset.global_mean)
@@ -136,9 +189,7 @@ class _BasePyTorchMF(RecommenderModel):
 
             for start in range(0, n_train, self.batch_size):
                 idx = perm[start : start + self.batch_size]
-                ub = u_all[idx]
-                ib = i_all[idx]
-                rb = r_all[idx]
+                ub, ib, rb = u_all[idx], i_all[idx], r_all[idx]
 
                 optimizer.zero_grad(set_to_none=True)
                 pred, pu, qi = self._forward_pairs(ub, ib)
@@ -173,16 +224,7 @@ class _BasePyTorchMF(RecommenderModel):
             if not np.isnan(val_mae):
                 if val_mae + 1e-4 < best_val_mae:
                     best_val_mae = val_mae
-                    best_state = {
-                        k: v.detach().clone()
-                        for k, v in {
-                            "P": self.P,
-                            "Q": self.Q,
-                            "b_u": self.b_u,
-                            "b_i": self.b_i,
-                        }.items()
-                        if v is not None
-                    }
+                    best_state = self._snapshot_state()
                     stale_epochs = 0
                 else:
                     stale_epochs += 1
@@ -191,16 +233,7 @@ class _BasePyTorchMF(RecommenderModel):
                             print(f"[{self.name}] Early stopping na época {epoch} (melhor val_mae={best_val_mae:.4f}).")
                         break
 
-        if best_state is not None:
-            with torch.no_grad():
-                assert self.P is not None and self.Q is not None
-                self.P.copy_(best_state["P"])
-                self.Q.copy_(best_state["Q"])
-                if self.b_u is not None and "b_u" in best_state:
-                    self.b_u.copy_(best_state["b_u"])
-                if self.b_i is not None and "b_i" in best_state:
-                    self.b_i.copy_(best_state["b_i"])
-
+        self._restore_state(best_state)
         return history
 
     @torch.no_grad()
@@ -287,17 +320,20 @@ class NMF(_BasePyTorchMF):
         super().__init__(name="nmf", **kwargs)
 
 
-class BPRMF(_BasePyTorchMF):
-    """Bayesian Personalized Ranking MF treinado em pares positivos (rating >= threshold)."""
+class _BaseImplicitMF(_BasePyTorchMF):
+    """Base para modelos implícitos com amostragem negativa e early stopping em NDCG@10."""
 
-    def __init__(self, positive_threshold: float = 4.0, **kwargs) -> None:
+    def __init__(self, name: str, positive_threshold: float = 4.0, **kwargs) -> None:
         kwargs.setdefault("use_bias", True)
         kwargs.setdefault("non_negative", False)
         kwargs.setdefault("use_global_mean", False)
         kwargs.setdefault("reg_factors", 1e-4)
         kwargs.setdefault("reg_bias", 1e-4)
-        super().__init__(name="bpr_mf", **kwargs)
+        super().__init__(name=name, **kwargs)
         self.positive_threshold = positive_threshold
+
+    def _batch_loss(self, ub: torch.Tensor, ib: torch.Tensor, n_items: int) -> tuple[torch.Tensor, float]:
+        raise NotImplementedError
 
     def fit(self, dataset: PreparedDataset, verbose: bool = True, **kwargs) -> dict[str, list[float]]:
         self._init_parameters(dataset.n_users, dataset.n_items, global_mean=0.0)
@@ -308,10 +344,12 @@ class BPRMF(_BasePyTorchMF):
         i_pos = torch.from_numpy(np.array(dataset.train_item[pos_mask], copy=True)).to(device=self.device, dtype=torch.long)
         n_pos = len(u_pos)
         if n_pos == 0:
-            raise ValueError("Nenhuma interação positiva no treino para treinar BPRMF.")
+            raise ValueError(f"Nenhuma interação positiva no treino para treinar {self.name}.")
 
-        history: dict[str, list[float]] = {"bpr_loss": [], "epoch_sec": []}
-        assert self.P is not None and self.Q is not None
+        history: dict[str, list[float]] = {"train_loss": [], "val_ndcg10": [], "epoch_sec": []}
+        best_ndcg = -1.0
+        best_state: dict[str, torch.Tensor] | None = None
+        stale_epochs = 0
 
         for epoch in range(1, self.epochs + 1):
             t0 = time.perf_counter()
@@ -321,44 +359,44 @@ class BPRMF(_BasePyTorchMF):
 
             for start in range(0, n_pos, self.batch_size):
                 idx = perm[start : start + self.batch_size]
-                ub = u_pos[idx]
-                ib = i_pos[idx]
-                jb = torch.randint(0, dataset.n_items, size=(len(ub),), device=self.device)
-
                 optimizer.zero_grad(set_to_none=True)
-                pu = self.P[ub]
-                qi = self.Q[ib]
-                qj = self.Q[jb]
-
-                x_uij = (pu * (qi - qj)).sum(dim=1)
-                if self.b_i is not None:
-                    x_uij = x_uij + self.b_i[ib] - self.b_i[jb]
-
-                bpr = -torch.nn.functional.logsigmoid(x_uij).mean()
-                reg = self.reg_factors * (
-                    pu.pow(2).sum(dim=1).mean() + qi.pow(2).sum(dim=1).mean() + qj.pow(2).sum(dim=1).mean()
-                )
-                if self.b_i is not None:
-                    reg = reg + self.reg_bias * (self.b_i[ib].pow(2).mean() + self.b_i[jb].pow(2).mean())
-
-                loss = bpr + reg
+                loss, raw_loss = self._batch_loss(u_pos[idx], i_pos[idx], dataset.n_items)
                 loss.backward()
                 optimizer.step()
-                loss_sum += float(bpr.detach().item())
+                loss_sum += raw_loss
                 n_batches += 1
 
             avg_loss = loss_sum / max(1, n_batches)
+            val_ndcg = self._eval_validation_ndcg10(dataset)
             elapsed = time.perf_counter() - t0
-            history["bpr_loss"].append(avg_loss)
+            history["train_loss"].append(avg_loss)
+            history["val_ndcg10"].append(val_ndcg)
             history["epoch_sec"].append(round(elapsed, 3))
-            if verbose:
-                print(f"[{self.name}] Epoch {epoch:02d}/{self.epochs} | bpr_loss={avg_loss:.4f} | {elapsed:.2f}s")
 
+            if verbose:
+                print(
+                    f"[{self.name}] Epoch {epoch:02d}/{self.epochs} | "
+                    f"train_loss={avg_loss:.4f} | val_ndcg@10={val_ndcg:.4f} | {elapsed:.2f}s"
+                )
+
+            if not np.isnan(val_ndcg):
+                if val_ndcg > best_ndcg + 1e-4:
+                    best_ndcg = val_ndcg
+                    best_state = self._snapshot_state()
+                    stale_epochs = 0
+                else:
+                    stale_epochs += 1
+                    if stale_epochs >= self.patience:
+                        if verbose:
+                            print(f"[{self.name}] Early stopping na época {epoch} (melhor val_ndcg@10={best_ndcg:.4f}).")
+                        break
+
+        self._restore_state(best_state)
         return history
 
     @torch.no_grad()
     def predict_ratings(self, user_idx: np.ndarray, item_idx: np.ndarray) -> np.ndarray:
-        """BPR produz escores de ordenação latentes (não notas calibradas em 0.5–5.0)."""
+        """Retorna escores latentes de ordenação (não calibrados na escala 0.5–5.0)."""
         assert self.P is not None and self.Q is not None
         out = np.empty(len(user_idx), dtype=np.float32)
         chunk = 524_288
@@ -370,98 +408,54 @@ class BPRMF(_BasePyTorchMF):
         return out
 
 
-class WeightedMF(_BasePyTorchMF):
+class BPRMF(_BaseImplicitMF):
+    """Bayesian Personalized Ranking MF treinado em pares positivos (rating >= threshold)."""
+
+    def __init__(self, **kwargs) -> None:
+        super().__init__(name="bpr_mf", **kwargs)
+
+    def _batch_loss(self, ub: torch.Tensor, ib: torch.Tensor, n_items: int) -> tuple[torch.Tensor, float]:
+        assert self.P is not None and self.Q is not None
+        jb = torch.randint(0, n_items, size=(len(ub),), device=self.device)
+        pu, qi, qj = self.P[ub], self.Q[ib], self.Q[jb]
+        x_uij = (pu * (qi - qj)).sum(dim=1)
+        if self.b_i is not None:
+            x_uij = x_uij + self.b_i[ib] - self.b_i[jb]
+
+        bpr = -torch.nn.functional.logsigmoid(x_uij).mean()
+        reg = self.reg_factors * (
+            pu.pow(2).sum(dim=1).mean() + qi.pow(2).sum(dim=1).mean() + qj.pow(2).sum(dim=1).mean()
+        )
+        if self.b_i is not None:
+            reg = reg + self.reg_bias * (self.b_i[ib].pow(2).mean() + self.b_i[jb].pow(2).mean())
+        return bpr + reg, float(bpr.detach().item())
+
+
+class WeightedMF(_BaseImplicitMF):
     """Weighted Matrix Factorization (MSE implícito com amostragem negativa em GPU)."""
 
-    def __init__(
-        self,
-        positive_threshold: float = 4.0,
-        neg_samples: int = 4,
-        neg_weight: float = 0.2,
-        **kwargs,
-    ) -> None:
-        kwargs.setdefault("use_bias", True)
-        kwargs.setdefault("non_negative", False)
-        kwargs.setdefault("use_global_mean", False)
-        kwargs.setdefault("reg_factors", 1e-4)
-        kwargs.setdefault("reg_bias", 1e-4)
+    def __init__(self, neg_samples: int = 4, neg_weight: float = 0.2, **kwargs) -> None:
         super().__init__(name="weighted_mf", **kwargs)
-        self.positive_threshold = positive_threshold
         self.neg_samples = neg_samples
         self.neg_weight = neg_weight
 
-    def fit(self, dataset: PreparedDataset, verbose: bool = True, **kwargs) -> dict[str, list[float]]:
-        self._init_parameters(dataset.n_users, dataset.n_items, global_mean=0.0)
-        optimizer = torch.optim.Adam(self._parameters_list(), lr=self.lr)
+    def _batch_loss(self, ub: torch.Tensor, ib: torch.Tensor, n_items: int) -> tuple[torch.Tensor, float]:
+        u_neg = ub.repeat_interleave(self.neg_samples)
+        j_neg = torch.randint(0, n_items, size=(len(ub) * self.neg_samples,), device=self.device)
 
-        pos_mask = dataset.train_rating >= self.positive_threshold
-        u_pos = torch.from_numpy(np.array(dataset.train_user[pos_mask], copy=True)).to(device=self.device, dtype=torch.long)
-        i_pos = torch.from_numpy(np.array(dataset.train_item[pos_mask], copy=True)).to(device=self.device, dtype=torch.long)
-        n_pos = len(u_pos)
-        if n_pos == 0:
-            raise ValueError("Nenhuma interação positiva no treino para treinar WeightedMF.")
+        pred_pos, pu_pos, qi_pos = self._forward_pairs(ub, ib)
+        pred_neg, _, qj_neg = self._forward_pairs(u_neg, j_neg)
 
-        history: dict[str, list[float]] = {"wmf_loss": [], "epoch_sec": []}
-        assert self.P is not None and self.Q is not None
-
-        for epoch in range(1, self.epochs + 1):
-            t0 = time.perf_counter()
-            perm = torch.randperm(n_pos, device=self.device)
-            loss_sum = 0.0
-            n_batches = 0
-
-            for start in range(0, n_pos, self.batch_size):
-                idx = perm[start : start + self.batch_size]
-                ub = u_pos[idx]
-                ib = i_pos[idx]
-                bsz = len(ub)
-
-                u_neg = ub.repeat_interleave(self.neg_samples)
-                j_neg = torch.randint(0, dataset.n_items, size=(bsz * self.neg_samples,), device=self.device)
-
-                optimizer.zero_grad(set_to_none=True)
-                pred_pos, pu_pos, qi_pos = self._forward_pairs(ub, ib)
-                pred_neg, _, qj_neg = self._forward_pairs(u_neg, j_neg)
-
-                pos_loss = ((pred_pos - 1.0) ** 2).mean()
-                neg_loss = self.neg_weight * (pred_neg ** 2).mean()
-                reg = self.reg_factors * (
-                    pu_pos.pow(2).sum(dim=1).mean()
-                    + qi_pos.pow(2).sum(dim=1).mean()
-                    + qj_neg.pow(2).sum(dim=1).mean()
-                )
-                if self.b_u is not None and self.b_i is not None:
-                    reg = reg + self.reg_bias * (
-                        self.b_u[ub].pow(2).mean() + self.b_i[ib].pow(2).mean() + self.b_i[j_neg].pow(2).mean()
-                    )
-
-                loss = pos_loss + neg_loss + reg
-                loss.backward()
-                optimizer.step()
-                loss_sum += float((pos_loss + neg_loss).detach().item())
-                n_batches += 1
-
-            avg_loss = loss_sum / max(1, n_batches)
-            elapsed = time.perf_counter() - t0
-            history["wmf_loss"].append(avg_loss)
-            history["epoch_sec"].append(round(elapsed, 3))
-            if verbose:
-                print(f"[{self.name}] Epoch {epoch:02d}/{self.epochs} | wmf_loss={avg_loss:.4f} | {elapsed:.2f}s")
-
-        return history
-
-    @torch.no_grad()
-    def predict_ratings(self, user_idx: np.ndarray, item_idx: np.ndarray) -> np.ndarray:
-        """WeightedMF produz escores implícitos de afinidade (não notas calibradas em 0.5–5.0)."""
-        assert self.P is not None and self.Q is not None
-        out = np.empty(len(user_idx), dtype=np.float32)
-        chunk = 524_288
-        for start in range(0, len(user_idx), chunk):
-            u_t = torch.as_tensor(user_idx[start : start + chunk], dtype=torch.long, device=self.device)
-            i_t = torch.as_tensor(item_idx[start : start + chunk], dtype=torch.long, device=self.device)
-            pred, _, _ = self._forward_pairs(u_t, i_t)
-            out[start : start + chunk] = pred.cpu().numpy()
-        return out
+        pos_loss = ((pred_pos - 1.0) ** 2).mean()
+        neg_loss = self.neg_weight * (pred_neg ** 2).mean()
+        reg = self.reg_factors * (
+            pu_pos.pow(2).sum(dim=1).mean() + qi_pos.pow(2).sum(dim=1).mean() + qj_neg.pow(2).sum(dim=1).mean()
+        )
+        if self.b_u is not None and self.b_i is not None:
+            reg = reg + self.reg_bias * (
+                self.b_u[ub].pow(2).mean() + self.b_i[ib].pow(2).mean() + self.b_i[j_neg].pow(2).mean()
+            )
+        return pos_loss + neg_loss + reg, float((pos_loss + neg_loss).detach().item())
 
 
 MODEL_REGISTRY: dict[Literal["pmf", "biased_mf", "nmf", "bpr_mf", "weighted_mf"], type[_BasePyTorchMF]] = {

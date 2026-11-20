@@ -40,7 +40,8 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument("--pilot-users", type=int, default=None, help="Número de usuários no modo piloto.")
     parser.add_argument("--n-factors", type=int, default=64, help="Dimensão k dos fatores latentes.")
-    parser.add_argument("--epochs", type=int, default=15, help="Máximo de épocas por modelo MF.")
+    parser.add_argument("--epochs", type=int, default=30, help="Máximo de épocas por modelo MF (com early stopping).")
+    parser.add_argument("--patience", type=int, default=4, help="Paciência de early stopping na validação.")
     parser.add_argument("--batch-size", type=int, default=65536, help="Tamanho do mini-lote.")
     parser.add_argument("--lr", type=float, default=3e-3, help="Taxa de aprendizado Adam.")
     parser.add_argument("--reg-factors", type=float, default=0.02, help="Regularização L2 para MF explícita.")
@@ -61,6 +62,7 @@ def _build_model(name: str, args: argparse.Namespace):
     kwargs = dict(
         n_factors=args.n_factors,
         epochs=args.epochs,
+        patience=args.patience,
         batch_size=args.batch_size,
         lr=args.lr,
         seed=args.seed,
