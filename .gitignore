@@ -1,0 +1,19 @@
+# Dados pesados e artefatos locais (nunca versionar)
+data/
+artifacts/
+outputs/
+*.zip
+*.parquet
+*.npy
+*.npz
+*.pt
+*.pth
+
+# Ambientes Python e caches
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ipynb_checkpoints/
+.DS_Store

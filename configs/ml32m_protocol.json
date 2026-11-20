@@ -1,0 +1,13 @@
+{
+  "versao_pipeline": 1,
+  "base": "ml-32m",
+  "pacote_padrao": "ml32m_preparado_ee1cff3601a62ff7.zip",
+  "fracao_treino": 0.8,
+  "fracao_validacao": 0.1,
+  "nota_relevante": 4.0,
+  "min_notas_usuario_treino": 5,
+  "min_notas_filme_treino": 1,
+  "divisao": "cortes_globais_utc_sem_separar_empates",
+  "catalogo_e_elegibilidade": "fixos_no_treino",
+  "seed": 42
+}
