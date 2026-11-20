@@ -41,7 +41,7 @@ uv run python scripts/train_mf.py --zip-path data/ml32m_preparado_ee1cff3601a62f
 
 ## Como rodar no Google Colab Pro (base completa)
 
-Abra `notebooks/01_treinamento_mf_colab.ipynb` no Colab Pro (GPU recomendada), clone/instale este repositório e aponte `PACOTE_ZIP` para a cópia de `ml32m_preparado_ee1cff3601a62ff7.zip` na pasta compartilhada do Drive.
+Abra `notebooks/01_treinamento_mf_colab.ipynb` no Colab Pro (GPU recomendada). Como o repositório é **privado**, cadastre um Personal Access Token (PAT com escopo `repo`) nos **Secrets do Colab** com o nome `GITHUB_TOKEN` (ícone de chave na barra lateral esquerda) antes de executar; o notebook clona o repositório, baixa `ml32m_preparado_ee1cff3601a62ff7.zip` da pasta compartilhada e salva os embeddings e métricas no seu Google Drive.
 
 ## Referências Metodológicas Principais
 
