@@ -33,7 +33,7 @@ O pacote `ml32m_preparado_ee1cff3601a62ff7.zip` (gerado por `MovieLens32M.ipynb`
 └── tests/                   # Testes unitários e de protocolo
 ```
 
-Documentação passo a passo da Fase 1 para o grupo: [docs/guia_fase1_treino_mf.md](docs/guia_fase1_treino_mf.md).
+Documentação passo a passo da Fase 1 para o grupo: [docs/guia_fase1_treino_mf.md](docs/guia_fase1_treino_mf.md) e registro de atualizações/resultados em [docs/treinamento_att.md](docs/treinamento_att.md).
 
 ## Como rodar localmente (desenvolvimento e piloto)
 
