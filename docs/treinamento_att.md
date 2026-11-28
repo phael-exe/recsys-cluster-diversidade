@@ -58,6 +58,30 @@ Documento consolidado com a descrição de cada parte do notebook `notebooks/01_
 
 ---
 
-## 4. Resultados Oficiais ML-32M v2 (Pós-Execução Colab Pro)
+## 4. Resultados Oficiais ML-32M v2 (Execução Completa Colab Pro L4, `6.374` usuários na validação)
 
-> **Status:** Aguardando execução de `notebooks/01_treinamento_mf_colab.ipynb` no Colab Pro (`resultados_ml32m_v2/` no Google Drive) e versionamento do notebook executado para preencher automaticamente a tabela comparativa `v1 vs v2` na base completa e congelar os insumos da **Fase 2 (Clusterização)**.
+Execução concluída no Colab Pro (`resultados_ml32m_v2/` no Google Drive e notebook versionado no commit `2ec96e2`).
+
+| Modelo | Épocas / Tempo | MAE ↓ | RMSE ↓ | Precision@10 ↑ | Recall@10 ↑ | NDCG@10 ↑ | ILD@10 ↑ | Novelty@10 ↑ | Coverage@10 ↑ | Entropy@10 ↑ | Gini@10 ↓ |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| `pure_svd` | `7,74s` (`k=48`) | — | — | **0,1223** | **0,0596** | **0,1427** | 0,6695 | 10,2491 | 0,0191 | 8,3807 | 0,9952 |
+| `bpr_mf` | 23 ep. (pico 17) | — | — | 0,1019 | 0,0489 | 0,1192 | 0,6499 | 10,4026 | 0,0446 | 8,4482 | 0,9936 |
+| `weighted_mf` | 23 ep. (pico 18) | — | — | 0,0820 | 0,0388 | 0,0952 | 0,6710 | 10,0066 | 0,0151 | 7,5448 | 0,9972 |
+| `most_popular` | — | — | — | 0,0695 | 0,0330 | 0,0824 | 0,7119 | 8,8777 | 0,0058 | 5,7679 | 0,9992 |
+| `bias_baseline` | 10 iters | 0,6443 | 0,8724 | 0,0263 | 0,0147 | 0,0325 | 0,7815 | 13,6183 | 0,0013 | 3,8377 | 0,9998 |
+| `pmf` | 35 ep. | **0,6007** | **0,8203** | 0,0039 | 0,0021 | 0,0039 | 0,7893 | 21,9037 | **0,0767** | **9,5075** | **0,9857** |
+| `biased_mf` | 35 ep. | 0,6057 | 0,8254 | 0,0027 | 0,0016 | 0,0025 | 0,7587 | 22,7281 | 0,0258 | 7,8560 | 0,9961 |
+| `nmf` | 35 ep. | 0,6080 | 0,8256 | 0,0002 | 0,0001 | 0,0002 | **0,8503** | **24,5022** | 0,0094 | 4,6132 | 0,9996 |
+
+### 4.1. Comparativo v1 vs. v2 e Principais Achados para o Artigo
+
+1. **`PureSVD` assumiu a liderança do ranking Top-10 em todo o catálogo:** rodou em **7,74 segundos** sobre os `15,5M` positivos (`170.491 × 50.977`) e atingiu **`NDCG@10 = 0,1427`** (**+73,1%** sobre `most_popular = 0,0824`), **`Precision@10 = 0,1223`** e **`Recall@10 = 0,0596`** — validando a escolha do planejamento por *Truncated SVD*.
+2. **`BPRMF` e `WeightedMF` evoluíram fortemente na v2:**
+   - `bpr_mf` subiu de `NDCG@10 = 0,1117` (v1) → **`0,1192`** (v2), elevando também a cobertura de `3,46%` → **`4,46%`** (**7,7x** a cobertura de `most_popular`).
+   - `weighted_mf` saltou de `NDCG@10 = 0,0320` (v1) → **`0,0952`** (v2, **+198%**, superando `most_popular`), provando o efeito da regularização calibrada (`0.10`), `lr=1e-3` e `8` negativos.
+3. **`NMF` melhorou em erro explícito na v2 (`MAE`: `0,6190 → 0,6080`):** mantendo $P \ge 0, Q \ge 0$, oferece embeddings interpretáveis para agrupamento pelo fator dominante na Fase 2.
+4. **Lição importante de escala em regularização (`BiasedMF` e `PMF`):**
+   - No piloto (`670K` notas), `reg_factors = 0.08` foi ótimo porque havia 38x menos avaliações por filme.
+   - Na base completa (`25,6M` notas), `reg = 0.02 / 0.01` da **v1** foi superior para predição explícita (**`biased_mf` v1: `MAE = 0,5941`, `RMSE = 0,8107`** vs. `0,6057` na v2; **`pmf` v1: `MAE = 0,5989`** vs. `0,6007` na v2). Como ambas as pastas (`resultados_ml32m/` e `resultados_ml32m_v2/`) estão preservadas no Drive, já temos os melhores checkpoints de cada família.
+5. **Motivação direta para as Fases 2 e 3:** os melhores rankers (`pure_svd` com `ILD = 0,6695` e `Coverage = 1,91%`; `bpr_mf` com `ILD = 0,6499` e `Coverage = 4,46%`) concentram as listas em poucos gêneros/itens populares comparados aos modelos latentes explícitos (`ILD ~0,76–0,85`), abrindo exatamente o espaço para **clusterização dos filmes (`Q.npy`) + reordenação (`MMR`/`SMMR` e cotas)**.
+
