@@ -8,5 +8,6 @@ from recsys_ml32m.models.matrix_factorization import (
     PMF,
     WeightedMF,
 )
+from recsys_ml32m.models.svd import PureSVD
 
-__all__ = ["RecommenderModel", "PMF", "BiasedMF", "NMF", "BPRMF", "WeightedMF"]
+__all__ = ["RecommenderModel", "PMF", "BiasedMF", "NMF", "BPRMF", "WeightedMF", "PureSVD"]

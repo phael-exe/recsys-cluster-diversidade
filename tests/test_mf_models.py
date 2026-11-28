@@ -1,4 +1,4 @@
-"""Testes de treinamento, restrições e serialização dos modelos de MF e baselines."""
+"""Testes de treinamento, restrições e serialização dos modelos de MF, PureSVD e presets."""
 
 from pathlib import Path
 
@@ -8,7 +8,8 @@ from scipy.sparse import csr_matrix
 
 from recsys_ml32m.baselines import MostPopularBaseline, UserItemBiasBaseline
 from recsys_ml32m.data import EvalSplit, PreparedDataset
-from recsys_ml32m.models import BPRMF, BiasedMF, NMF, PMF, WeightedMF
+from recsys_ml32m.models import BPRMF, BiasedMF, NMF, PMF, PureSVD, WeightedMF
+from recsys_ml32m.presets import build_tuned_models, parameter_table_df
 
 
 def _make_synthetic_dataset() -> PreparedDataset:
@@ -62,12 +63,17 @@ def test_mf_models_fit_non_negativity_and_artifacts(tmp_path: Path):
         PMF(n_factors=4, epochs=3, batch_size=64, device="cpu"),
         BiasedMF(n_factors=4, epochs=3, batch_size=64, device="cpu"),
         NMF(n_factors=4, epochs=3, batch_size=64, device="cpu"),
-        BPRMF(n_factors=4, epochs=3, batch_size=64, device="cpu"),
-        WeightedMF(n_factors=4, epochs=3, batch_size=64, device="cpu"),
+        PureSVD(n_factors=4),
+        BPRMF(n_factors=4, epochs=3, neg_samples=2, batch_size=64, device="cpu"),
+        WeightedMF(n_factors=4, epochs=3, neg_samples=2, batch_size=64, device="cpu"),
     ):
         hist = model.fit(ds, verbose=False)
         if isinstance(model, (BPRMF, WeightedMF)):
             assert len(hist["val_ndcg10"]) >= 1
+            assert len(hist["lr"]) >= 1
+        elif isinstance(model, (PMF, BiasedMF, NMF)):
+            assert len(hist["lr"]) >= 1
+
         preds = model.predict_ratings(ds.validation.rating_user, ds.validation.rating_item)
         assert preds.shape == (len(ds.validation.rating_value),)
         scores = model.score_user_batch(ds.validation.eval_users)
@@ -82,3 +88,10 @@ def test_mf_models_fit_non_negativity_and_artifacts(tmp_path: Path):
 
         out = model.save_artifacts(tmp_path / model.name, ds)
         assert (out / "model_meta.json").is_file()
+
+
+def test_presets_and_parameter_table():
+    models = build_tuned_models(batch_size=64, device="cpu")
+    assert len(models) == 8
+    df = parameter_table_df()
+    assert {"parametro", "valor_padrao", "o_que_faz", "justificativa"}.issubset(df.columns)
