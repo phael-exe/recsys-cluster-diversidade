@@ -20,20 +20,24 @@ O pacote `ml32m_preparado_ee1cff3601a62ff7.zip` (gerado por `MovieLens32M.ipynb`
 
 ```text
 ├── configs/                 # Configurações do protocolo experimental
-├── docs/                    # Guias de cada fase prontos para compartilhar com o grupo
+├── docs/                    # Guias e relatórios prontos para o grupo
 ├── notebooks/               # Notebooks enxutos para execução no Colab Pro
-├── scripts/                 # CLIs de treinamento e avaliação
+├── scripts/                 # CLIs de treinamento, clusterização e reordenação
 ├── src/recsys_ml32m/        # Pacote Python modular
 │   ├── data.py              # Carga do pacote ZIP, mapeamento contíguo e modo piloto
 │   ├── baselines.py         # Baselines (MostPopular, UserItemBias)
-│   ├── models/              # Fatoração de Matrizes (PMF, BiasedMF, NMF, PureSVD, BPRMF, WeightedMF)
+│   ├── models/              # Fatoração de Matrizes (PMF, BiasedMF, NMF, PureSVD, BPRMF, WeightedMF) + loader
+│   ├── clustering/          # Fase 2: K-Means, NMF dominante, Spherical K-Means esparso, Louvain e inspeção
+│   ├── reranking/           # Fase 3: Sem cluster, MMR-Cluster, SMMR-Cluster, Cotas e fronteira de Pareto
 │   ├── presets.py           # Hiperparâmetros calibrados e tabela de justificativas
 │   ├── evaluation/          # Métricas (MAE, RMSE, Precision/Recall/NDCG/ILD/Novelty@1..10, Cobertura, Entropia, Gini)
 │   └── plots.py             # Gráficos comparativos e curvas de convergência
 └── tests/                   # Testes unitários e de protocolo
 ```
 
-Documentação passo a passo da Fase 1 para o grupo: [docs/guia_fase1_treino_mf.md](docs/guia_fase1_treino_mf.md) e registro de atualizações/resultados em [docs/treinamento_att.md](docs/treinamento_att.md).
+Documentação para o grupo:
+- Fase 1 (Treino MF): [docs/guia_fase1_treino_mf.md](docs/guia_fase1_treino_mf.md) e [docs/treinamento_att.md](docs/treinamento_att.md)
+- Fases 2 e 3 (Clusterização & Diversidade v0): [docs/fase2_3_resultados_v0.md](docs/fase2_3_resultados_v0.md)
 
 ## Como rodar localmente (desenvolvimento e piloto)
 
