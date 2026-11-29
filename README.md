@@ -39,6 +39,7 @@ O pacote `ml32m_preparado_ee1cff3601a62ff7.zip` (gerado por `MovieLens32M.ipynb`
 ```
 
 Documentação para o grupo:
+- **Guia Didático Completo (Dataset + Algoritmos MF/Clusterização/Diversidade + Métricas):** [docs/guia_metodologico_completo.md](docs/guia_metodologico_completo.md)
 - **Fase 1 (Treino MF):** [docs/guia_fase1_treino_mf.md](docs/guia_fase1_treino_mf.md) e [docs/treinamento_att.md](docs/treinamento_att.md)
 - **Fases 2 e 3 (Resultados Completos — 432 variações):** [docs/fase2_3_resultados.md](docs/fase2_3_resultados.md)
 - **Fases 2 e 3 (Execução inicial v0):** [docs/fase2_3_resultados_v0.md](docs/fase2_3_resultados_v0.md)
