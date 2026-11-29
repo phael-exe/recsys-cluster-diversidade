@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Callable
 
 import matplotlib.pyplot as plt
+from matplotlib.lines import Line2D
 import numpy as np
 import pandas as pd
 
@@ -218,38 +219,68 @@ def plot_pareto_frontier(
     title: str = "Fronteira Relevância vs. Diversidade (Sem Cluster vs. Com Cluster)",
 ) -> Path:
     """Plota o trade-off NDCG@10 vs. ILD_genre@10 e NDCG@10 vs. Coverage@10."""
-    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(14, 5.5))
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(15, 6.2))
 
     baseline_rows = results_df.loc[results_df["strategy"] == "no_cluster"]
     base_ndcg = float(baseline_rows["ndcg@10"].iloc[0]) if len(baseline_rows) else None
     base_ild = float(baseline_rows["ild_genre@10"].iloc[0]) if len(baseline_rows) else None
     base_cov = float(baseline_rows["coverage@10"].iloc[0]) if len(baseline_rows) else None
 
-    grouped = results_df.loc[results_df["strategy"] != "no_cluster"].groupby(["clustering", "strategy"], sort=False)
-    for (clust, strat), grp in grouped:
-        grp_sorted = grp.sort_values("ild_genre@10")
-        lbl = f"{clust} | {strat}"
-        ax1.plot(grp_sorted["ild_genre@10"], grp_sorted["ndcg@10"], marker="o", linewidth=1.8, markersize=5, label=lbl)
-        ax2.plot(grp_sorted["coverage@10"] * 100.0, grp_sorted["ndcg@10"], marker="s", linewidth=1.8, markersize=5, label=lbl)
+    div_df = results_df.loc[results_df["strategy"] != "no_cluster"]
+    clusterings = list(dict.fromkeys(div_df["clustering"].tolist()))
+    cmap = plt.get_cmap("tab20" if len(clusterings) > 10 else "tab10")
+    color_map = {c: cmap(idx % cmap.N) for idx, c in enumerate(clusterings)}
+
+    strat_styles = {
+        "mmr_cluster": ("o", "-", "MMR-Cluster"),
+        "smmr_cluster": ("^", "--", "SMMR-Cluster"),
+        "cluster_quota": ("s", ":", "Cota por Cluster"),
+    }
+
+    for (clust, strat), grp in div_df.groupby(["clustering", "strategy"], sort=False):
+        marker, ls, _ = strat_styles.get(strat, ("o", "-", strat))
+        color = color_map[clust]
+        g_ild = grp.sort_values("ild_genre@10")
+        g_cov = grp.sort_values("coverage@10")
+        ax1.plot(g_ild["ild_genre@10"], g_ild["ndcg@10"], color=color, marker=marker, linestyle=ls, linewidth=1.6, markersize=5, alpha=0.9)
+        ax2.plot(g_cov["coverage@10"] * 100.0, g_cov["ndcg@10"], color=color, marker=marker, linestyle=ls, linewidth=1.6, markersize=5, alpha=0.9)
 
     if base_ndcg is not None:
-        ax1.scatter([base_ild], [base_ndcg], color="black", marker="*", s=180, zorder=10, label="Sem Cluster (Base)")
-        ax2.scatter([base_cov * 100.0], [base_ndcg], color="black", marker="*", s=180, zorder=10, label="Sem Cluster (Base)")
+        ax1.scatter([base_ild], [base_ndcg], color="black", marker="*", s=240, zorder=10)
+        ax2.scatter([base_cov * 100.0], [base_ndcg], color="black", marker="*", s=240, zorder=10)
 
     ax1.set_xlabel("Diversidade Intra-Lista — ILD Gêneros@10 (maior = mais diverso)")
     ax1.set_ylabel("Relevância — NDCG@10 (maior = mais relevante)")
     ax1.set_title("Fronteira NDCG@10 vs. ILD@10")
     ax1.grid(True, alpha=0.3)
-    ax1.legend(fontsize=7, loc="best")
 
     ax2.set_xlabel("Cobertura do Catálogo@10 (%)")
     ax2.set_ylabel("Relevância — NDCG@10")
     ax2.set_title("Fronteira NDCG@10 vs. Cobertura@10")
     ax2.grid(True, alpha=0.3)
-    ax2.legend(fontsize=7, loc="best")
 
-    fig.suptitle(title, fontsize=12, fontweight="bold")
-    fig.tight_layout()
+    legend_handles: list[Line2D] = []
+    if base_ndcg is not None:
+        legend_handles.append(Line2D([0], [0], marker="*", color="w", markerfacecolor="black", markersize=12, label="Sem Cluster (Base)"))
+    for strat_key, (marker, ls, strat_label) in strat_styles.items():
+        if strat_key in set(div_df["strategy"]):
+            legend_handles.append(Line2D([0], [0], color="#333333", marker=marker, linestyle=ls, markersize=6, linewidth=1.6, label=strat_label))
+    for clust in clusterings:
+        legend_handles.append(Line2D([0], [0], color=color_map[clust], marker="o", linestyle="-", markersize=6, linewidth=2.2, label=clust))
+
+    fig.suptitle(title, fontsize=13, fontweight="bold", y=0.98)
+    fig.tight_layout(rect=[0, 0.04, 1, 0.94])
+    if legend_handles:
+        ncol = min(5, max(3, len(legend_handles)))
+        fig.legend(
+            handles=legend_handles,
+            loc="upper center",
+            bbox_to_anchor=(0.5, 0.03),
+            ncol=ncol,
+            fontsize=8,
+            frameon=True,
+        )
+
     out = Path(output_path)
     out.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(out, dpi=150, bbox_inches="tight")

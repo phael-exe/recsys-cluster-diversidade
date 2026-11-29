@@ -20,8 +20,11 @@ O pacote `ml32m_preparado_ee1cff3601a62ff7.zip` (gerado por `MovieLens32M.ipynb`
 
 ```text
 ├── configs/                 # Configurações do protocolo experimental
-├── docs/                    # Guias e relatórios prontos para o grupo
+├── docs/                    # Guias, assets e relatórios consolidados das Fases 1, 2 e 3
+│   └── assets/fase2_3/      # Gráficos comparativos, Pareto, PCA 2D e CSVs das 432 variações
 ├── notebooks/               # Notebooks enxutos para execução no Colab Pro
+│   ├── 01_treinamento_mf_colab.ipynb
+│   └── 02_clusterizacao_e_diversidade_colab.ipynb
 ├── scripts/                 # CLIs de treinamento, clusterização e reordenação
 ├── src/recsys_ml32m/        # Pacote Python modular
 │   ├── data.py              # Carga do pacote ZIP, mapeamento contíguo e modo piloto
@@ -36,8 +39,9 @@ O pacote `ml32m_preparado_ee1cff3601a62ff7.zip` (gerado por `MovieLens32M.ipynb`
 ```
 
 Documentação para o grupo:
-- Fase 1 (Treino MF): [docs/guia_fase1_treino_mf.md](docs/guia_fase1_treino_mf.md) e [docs/treinamento_att.md](docs/treinamento_att.md)
-- Fases 2 e 3 (Clusterização & Diversidade v0): [docs/fase2_3_resultados_v0.md](docs/fase2_3_resultados_v0.md)
+- **Fase 1 (Treino MF):** [docs/guia_fase1_treino_mf.md](docs/guia_fase1_treino_mf.md) e [docs/treinamento_att.md](docs/treinamento_att.md)
+- **Fases 2 e 3 (Resultados Completos — 432 variações):** [docs/fase2_3_resultados.md](docs/fase2_3_resultados.md)
+- **Fases 2 e 3 (Execução inicial v0):** [docs/fase2_3_resultados_v0.md](docs/fase2_3_resultados_v0.md)
 
 ## Como rodar localmente (desenvolvimento e piloto)
 
@@ -45,11 +49,15 @@ Documentação para o grupo:
 uv sync --extra dev
 uv run pytest
 uv run python scripts/train_mf.py --zip-path data/ml32m_preparado_ee1cff3601a62ff7.zip --pilot-users 2000
+uv run python scripts/run_clustering_and_rerank.py --zip-path data/ml32m_preparado_ee1cff3601a62ff7.zip
 ```
 
-## Como rodar no Google Colab Pro (base completa)
+## Como rodar no Google Colab (base completa)
 
-Abra `notebooks/01_treinamento_mf_colab.ipynb` no Colab Pro (GPU recomendada). Como o repositório é **privado**, cadastre um Personal Access Token (PAT com escopo `repo`) nos **Secrets do Colab** com o nome `GITHUB_TOKEN` (ícone de chave na barra lateral esquerda) antes de executar; o notebook clona o repositório, baixa `ml32m_preparado_ee1cff3601a62ff7.zip` da pasta compartilhada e salva os embeddings e métricas no seu Google Drive.
+Como o repositório é **privado**, cadastre um Personal Access Token (PAT com escopo `repo`) nos **Secrets do Colab** com o nome `GITHUB_TOKEN` (ícone de chave na barra lateral esquerda) antes de executar:
+
+1. **Fase 1 (`notebooks/01_treinamento_mf_colab.ipynb`, GPU L4/T4):** clona o repositório, baixa `ml32m_preparado_ee1cff3601a62ff7.zip` da pasta compartilhada, treina os recomendadores e salva embeddings (`P.npy`, `Q.npy`) e métricas em `MyDrive/recsys_cluster_diversidade/resultados_ml32m_v2/`.
+2. **Fases 2 e 3 (`notebooks/02_clusterizacao_e_diversidade_colab.ipynb`, CPU High-RAM ou T4):** reutiliza os modelos da Fase 1 no Drive e executa todas as variações de clusterização (`K-Means`, `Spherical`, `NMF`, `Louvain`) e reordenação (`MMR-Cluster`, `SMMR-Cluster`, `Cotas`) sobre `pure_svd`, `bpr_mf` e `weighted_mf`.
 
 ## Referências Metodológicas Principais
 
