@@ -29,32 +29,25 @@ def _compute_mmr_step_utilities(
     rel_norm: np.ndarray,
     cand_clusters: np.ndarray,
     selected_mask: np.ndarray,
-    cluster_counts: dict[int, int],
+    cluster_counts: np.ndarray,
     n_selected: int,
     lam: float,
     penalty_mode: Literal["count", "binary"] = "count",
 ) -> np.ndarray:
-    """Calcula utilidade MMR = lam * rel - (1 - lam) * penalidade_de_cluster."""
+    """Calcula utilidade vetorial MMR = lam * rel - (1 - lam) * penalidade_de_cluster."""
     if n_selected == 0 or lam >= 1.0 - 1e-12:
         return np.where(selected_mask, -np.inf, rel_norm)
 
-    penalties = np.zeros(len(rel_norm), dtype=np.float32)
     if penalty_mode == "binary":
-        for idx, cid in enumerate(cand_clusters):
-            if not selected_mask[idx] and cluster_counts.get(int(cid), 0) > 0:
-                penalties[idx] = 1.0
+        penalties = (cluster_counts[cand_clusters] > 0).astype(np.float32)
     elif penalty_mode == "count":
-        inv_sel = 1.0 / float(n_selected)
-        for idx, cid in enumerate(cand_clusters):
-            if not selected_mask[idx]:
-                cnt = cluster_counts.get(int(cid), 0)
-                if cnt > 0:
-                    penalties[idx] = cnt * inv_sel
+        penalties = cluster_counts[cand_clusters] * np.float32(1.0 / float(n_selected))
     else:
         raise ValueError(f"Modo de penalidade inválido: {penalty_mode}")
 
     utils = lam * rel_norm - (1.0 - lam) * penalties
-    return np.where(selected_mask, -np.inf, utils)
+    utils[selected_mask] = -np.inf
+    return utils
 
 
 def rerank_mmr_cluster(
@@ -75,8 +68,8 @@ def rerank_mmr_cluster(
 
     rel_norm = _normalize_scores(cand_scores)
     cand_clusters = item_clusters[cand_items]
+    cluster_counts = np.zeros(int(cand_clusters.max()) + 1, dtype=np.float32)
     selected_mask = np.zeros(n_cand, dtype=bool)
-    cluster_counts: dict[int, int] = {}
     chosen = np.empty(eff_k, dtype=np.int32)
 
     for step in range(eff_k):
@@ -86,8 +79,7 @@ def rerank_mmr_cluster(
         best_pos = int(np.argmax(utils))
         selected_mask[best_pos] = True
         chosen[step] = cand_items[best_pos]
-        cid = int(cand_clusters[best_pos])
-        cluster_counts[cid] = cluster_counts.get(cid, 0) + 1
+        cluster_counts[cand_clusters[best_pos]] += 1.0
 
     return chosen
 
@@ -111,8 +103,8 @@ def rerank_smmr_cluster(
     generator = rng if rng is not None else np.random.default_rng(42)
     rel_norm = _normalize_scores(cand_scores)
     cand_clusters = item_clusters[cand_items]
+    cluster_counts = np.zeros(int(cand_clusters.max()) + 1, dtype=np.float32)
     selected_mask = np.zeros(n_cand, dtype=bool)
-    cluster_counts: dict[int, int] = {}
     chosen = np.empty(eff_k, dtype=np.int32)
     inv_temp = 1.0 / max(temperature, 1e-4)
 
@@ -133,8 +125,7 @@ def rerank_smmr_cluster(
 
         selected_mask[picked_pos] = True
         chosen[step] = cand_items[picked_pos]
-        cid = int(cand_clusters[picked_pos])
-        cluster_counts[cid] = cluster_counts.get(cid, 0) + 1
+        cluster_counts[cand_clusters[picked_pos]] += 1.0
 
     return chosen
 
@@ -152,23 +143,22 @@ def rerank_cluster_quota(
     if eff_k == 0:
         return np.empty(0, dtype=np.int32)
 
-    cluster_counts: dict[int, int] = {}
+    cand_clusters = item_clusters[cand_items]
+    cluster_counts = np.zeros(int(cand_clusters.max()) + 1, dtype=np.int32)
     selected: list[int] = []
     overflow: list[int] = []
 
-    for item_idx in cand_items:
-        cid = int(item_clusters[int(item_idx)])
-        cnt = cluster_counts.get(cid, 0)
-        if cnt < max_per_cluster:
-            selected.append(int(item_idx))
-            cluster_counts[cid] = cnt + 1
+    for idx in range(n_cand):
+        cid = int(cand_clusters[idx])
+        if cluster_counts[cid] < max_per_cluster:
+            selected.append(int(cand_items[idx]))
+            cluster_counts[cid] += 1
             if len(selected) == eff_k:
                 break
         else:
-            overflow.append(int(item_idx))
+            overflow.append(int(cand_items[idx]))
 
     if len(selected) < eff_k:
-        needed = eff_k - len(selected)
-        selected.extend(overflow[:needed])
+        selected.extend(overflow[: eff_k - len(selected)])
 
     return np.array(selected, dtype=np.int32)

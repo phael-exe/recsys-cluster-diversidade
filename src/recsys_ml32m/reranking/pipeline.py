@@ -103,36 +103,36 @@ def evaluate_reranked_lists(
     self_info = -np.log2(item_probs)
 
     pos_csr = target.positives_by_user
-    prec_sum = 0.0
-    rec_sum = 0.0
-    ndcg_sum = 0.0
-    nov_sum = 0.0
+    n_pos = np.diff(pos_csr.indptr).astype(np.float64)
+    pos_sets = [set(pos_csr.indices[pos_csr.indptr[u] : pos_csr.indptr[u + 1]].tolist()) for u in range(n_eval)]
+
+    hits = np.fromiter(
+        (1.0 if int(item) in pos_sets[u] else 0.0 for u in range(n_eval) for item in recs[u]),
+        dtype=np.float64,
+        count=n_eval * k,
+    ).reshape(n_eval, k)
+
+    hit_counts = hits.sum(axis=1)
+    prec_mean = float(np.mean(hit_counts / k))
+    rec_mean = float(np.mean(hit_counts / np.maximum(n_pos, 1.0)))
+    dcg = np.sum(hits * discounts[None, :], axis=1)
+    ideal_len = np.minimum(n_pos, k).astype(np.int64)
+    idcg = np.where(ideal_len > 0, cum_idcg[np.maximum(ideal_len - 1, 0)], 1.0)
+    ndcg_mean = float(np.mean(dcg / idcg))
+    nov_mean = float(np.mean(self_info[recs].mean(axis=1)))
+
     ild_sum = 0.0
-
-    for start in range(0, n_eval, 512):
-        end = min(start + 512, n_eval)
-        batch_recs = recs[start:end]
-        pos_dense = pos_csr[start:end].toarray().astype(bool)
-        n_pos = pos_dense.sum(axis=1)
-        hits = pos_dense[np.arange(end - start)[:, None], batch_recs].astype(np.float64)
-
-        hit_counts = hits.sum(axis=1)
-        prec_sum += float(np.sum(hit_counts / k))
-        rec_sum += float(np.sum(hit_counts / np.maximum(n_pos, 1)))
-        dcg = np.sum(hits * discounts[None, :], axis=1)
-        ideal_len = np.minimum(n_pos, k)
-        idcg = np.where(ideal_len > 0, cum_idcg[np.maximum(ideal_len - 1, 0)], 1.0)
-        ndcg_sum += float(np.sum(dcg / idcg))
-        nov_sum += float(np.sum(self_info[batch_recs].mean(axis=1)))
-        if k >= 2:
-            ild_sum += float(np.sum(compute_ild_batch(batch_recs, dataset.genre_matrix, k=k)))
+    if k >= 2:
+        for start in range(0, n_eval, 512):
+            end = min(start + 512, n_eval)
+            ild_sum += float(np.sum(compute_ild_batch(recs[start:end], dataset.genre_matrix, k=k)))
 
     metrics: dict[str, float] = {
-        f"precision@{k}": prec_sum / n_eval,
-        f"recall@{k}": rec_sum / n_eval,
-        f"ndcg@{k}": ndcg_sum / n_eval,
+        f"precision@{k}": prec_mean,
+        f"recall@{k}": rec_mean,
+        f"ndcg@{k}": ndcg_mean,
         f"ild_genre@{k}": ild_sum / n_eval if k >= 2 else 0.0,
-        f"novelty@{k}": nov_sum / n_eval,
+        f"novelty@{k}": nov_mean,
     }
     metrics.update(compute_aggregate_diversity(recs, dataset.n_items, k=k))
 
